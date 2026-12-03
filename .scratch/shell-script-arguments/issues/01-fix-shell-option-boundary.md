@@ -85,6 +85,8 @@ Blocked by: 远端 CI 需要可写的 fork；当前 GitHub token 创建 fork 返
 ## 交付状态与阻塞
 
 本地代码修复、回归、静态检查、质量门和双轴评审已完成。
+实现已提交在 `dev`：`6b1b8e1598be8bc142798e87ef2e54b02552969c`，提交信息为 `fix(pi-permission-system): 修正脚本参数误触发权限审核`。
+本轮首次建立 `dev`；本地 `main` 未并入 `dev` 的提交数为 0，尚未推送任何分支。
 远端 CI 为 BLOCKED：当前 GitHub token 创建 `bigapuyo98-crypto/pi-packages` fork 被服务端以 HTTP 403 拒绝，浏览器控制入口不可用。
 依据用户要求，未用本机构建替代远端 CI，也未执行发布 workflow。
 固定版本尚未安装到 Pi，Kettu 当前运行态为 NOT_DEPLOYED（尚未安装生效）。
