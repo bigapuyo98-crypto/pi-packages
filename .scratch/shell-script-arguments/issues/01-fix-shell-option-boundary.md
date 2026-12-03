@@ -1,8 +1,8 @@
 # 修复 Shell 脚本参数被误判为命令选项
 
-Status: blocked
+Status: done
 
-Blocked by: 远端 CI 需要可写的 fork；当前 GitHub token 创建 fork 返回 403，浏览器控制入口不可用；本地实现和测试不受阻。
+Blocked by: 无；远端 CI、固定安装、新进程加载和权限行为验收已通过。既有用户会话需新建或 reload，临时资源清理限制单列如下。
 
 ## 目标与范围
 
@@ -82,23 +82,51 @@ Blocked by: 远端 CI 需要可写的 fork；当前 GitHub token 创建 fork 返
 - 质量证据：`p1-worker-verification.log`、`p1-mutation-executions.jsonl`、`p1-quality/.metrics/` 和 `p1-quality/coverage/lcov.info`。
 - Standards 与 Spec 第二轮均通过，生产源码 blob 为 `c9058454b013124075c25cfa709c9b1fe78d1149`。
 
-## 交付状态与阻塞
+## 提交与当前交付状态
 
 本地代码修复、回归、静态检查、质量门和双轴评审已完成。
 实现已提交在 `dev`：`6b1b8e1598be8bc142798e87ef2e54b02552969c`，提交信息为 `fix(pi-permission-system): 修正脚本参数误触发权限审核`。
-本轮首次建立 `dev`；本地 `main` 未并入 `dev` 的提交数为 0，尚未推送任何分支。
-远端 CI 为 BLOCKED：当前 GitHub token 创建 `bigapuyo98-crypto/pi-packages` fork 被服务端以 HTTP 403 拒绝，浏览器控制入口不可用。
-依据用户要求，未用本机构建替代远端 CI，也未执行发布 workflow。
-固定版本尚未安装到 Pi，Kettu 当前运行态为 NOT_DEPLOYED（尚未安装生效）。
-本轮没有修改 `~/.pi/agent/settings.json`、模型、Provider、密钥或原有删除权限规则。
+本轮首次建立 `dev`；本地 `main` 未并入 `dev` 的提交数为 0，`dev` 现已推送到用户 fork。
+先前 GitHub token 创建 fork 的 403 阻塞已解除，远端 CI 已通过；没有用本机构建替代远端 CI，也没有执行发布 workflow。
+固定版本已安装，真实 Pi 新进程与主/子加载方式的权限行为已验收。模型、Provider、密钥和原有删除权限规则保持不变。
+
+## 解除远端阻塞
+
+- 用户表示 GitHub 前置条件已处理后，`gh api repos/bigapuyo98-crypto/pi-packages` 实测返回 admin/push 为 true。
+- 已添加独立 `fork` remote，保留原 `origin` 指向上游。
+- 默认 Git credential helper 未提供凭据，改为本次命令使用 `gh auth git-credential` 后，普通 push 成功，未修改全局凭据配置。
+- `dev` 已推送至 fork，构建与安装固定提交为 `9ff9c0eb053b7bd42945e8e6b9d59c71fda25f67`；其后的交付记录提交仅改本文档。
+- [CI run 47038193572](https://github.com/bigapuyo98-crypto/pi-packages/actions/runs/47038193572) 已完成，主会话实测 `status=completed`、`conclusion=success`，SHA 与推送提交一致。
+- 远端 Typecheck、两个包的 public-types 构建验证、Lint、Test、Real-CLI acceptance 全部通过；Fallow 的 PR/main 限定步骤按现有条件未运行。
+- 主会话读回 CI 日志：权限包 6834 passed、15 skipped；15 项为 `filesystem-alias-acceptance.test.ts` 在不具备文件名别名语义的 Linux 文件系统上按原条件跳过，本机 Mac 全包 6849/6849 已覆盖。远端真实 CLI 验收为 2/2 通过。
+- workflow 未上传安装产物，GitHub artifacts 查询 `total_count=0`；固定安装使用该已验证提交的源码。
+- Actions 权限配置查询返回 403，但已可读取真实运行且 CI 已开始，该管理接口不影响当前验收。
+- 未执行发布 workflow；worker 已备份并切换 Pi 的 permission package 来源，主会话独立验收结果见下文。
 
 临时资源清理另有工具范围限制：对本轮创建的 `argv.sh`、`shell-options.mjs`、`p1-probes.mjs` 调用指定的 `codex-safe-rm` 返回退出码 77，提示仓库 `.scratch/` 不在其允许目录中。
 没有改用其他删除手段绕过限制；一次性探针和隔离质量目录仍保留在 `.scratch/shell-script-arguments/`，未提交这些生成物。
 后续清理以该工具合法覆盖当前目录或用户明确指定其他删除方式为条件；不得扩大清理到既有用户资源。
 
-## 下一步
+## 使用与回退边界
 
-需要可写的 `bigapuyo98-crypto/pi-packages` fork，且当前 GitHub 凭据具备该仓库的内容写入、Actions 和 Workflow 权限。
-解除后把本地 `dev` 提交推送到 fork，核对远端 CI 终态，再从固定修复 commit 安装本地 package 来源。
-安装时备份 settings，禁用原 npm permission 来源的 extension 并加入固定 checkout 的子包路径，避免重复加载；保留其余字段。
-新进程中验证真实加载路径、单份扩展、原权限配置及误判/保护反例，再将 ticket 标为 done。
+已打开的 Pi 会话缓存原扩展，新建会话或执行 `/reload` 后读取固定来源；没有强制重启用户会话，不声称现有 Kettu 会话已经热更新。
+未来原生 Pi 角色若新增非空 permission rules，或项目设置显式覆盖扩展，需要重新核对其加载来源；当前实际默认角色不触发旧 npm 自动注入。
+回退以安装前备份为参照，仅恢复本轮 packages 与 defaultSubagentOnlyExtensions 差异，保留之后产生的其他设置变更；旧 npm 包未删除。
+
+## 固定安装与实际加载验收
+
+- worker 已将已验证提交安装到 `/Users/dbuser/.pi/agent/local-packages/pi-packages-9ff9c0eb053b7bd42945e8e6b9d59c71fda25f67`，使用 frozen lockfile 与 ignore-scripts 准备依赖，未在本机构建。
+- settings 与 permission config 均已备份；备份精确路径和原值 hash 见 `installation-state.json`，未将凭据内容写入证据。
+- 主会话独立核查固定 checkout：HEAD 为上述 CI SHA、工作树干净、目标源码 blob 为 `c9058454b013124075c25cfa709c9b1fe78d1149`。
+- 主会话用 JSON 语义比较原备份与安装后 settings：仅将旧 npm permission 包扩展禁用，并加入固定子包路径；其余配置及其他包不变，原 permission policy SHA 不变。
+- 主会话复跑 `node .scratch/shell-script-arguments/verify-installed-permission.mjs`，退出码 0。真实 Pi 1.7.0 ResourceLoader 使用用户 settings 与 Kettu scratch cwd，加载 23 个扩展；permission 扩展恰好 1 个、错误 0、auto-approve 为 false。
+- 主会话从 Kettu scratch 启动真实 `pi --mode rpc --no-session --offline`，发送 `get_commands` 与 `get_state`，两个响应均 success，进程退出码 0、stderr 字节数 0；permission 两条命令的 sourceInfo 均指向固定安装目录，未发起模型调用。
+- 子代理消费者核查发现 `pi-subagents@0.90.0` 的前台子会话不继承全局扩展。已有设置接缝 `subagents.defaultSubagentOnlyExtensions` 可指向固定 `src/index.ts`；实际 25 个有效角色中 permission rules 非空为 0，默认 7 个原生 Pi 角色无覆盖，7/7 启动计划可取得唯一固定入口，后台按相同规范化路径去重。
+- 本源码仓 `.pi/settings.json` 另有开发用本地权限包；该 cwd 与全局固定来源身份不同。用户 scratch 无项目设置，当前实际加载验收不受影响；不把源码仓加载结果冒充用户普通会话结果。
+- worker 已合并 `subagents.defaultSubagentOnlyExtensions`，指向固定权限入口；修改前另存备份，路径与 hash 记于 `installation-state.json`。主会话独立比较最终 settings 与原始备份，只有 packages 两项和该子代理字段变化，其他配置和 policy 未变。
+- 主会话独立运行 `node .scratch/shell-script-arguments/verify-installed-child-defaults.mjs`，退出码 0：当前默认 7 个原生 Pi 角色均选择固定入口，后台真实 ResourceLoader 中 ambient 与显式入口合并后恰好 1 份，扩展错误 0。
+- 主会话独立运行 `node .scratch/shell-script-arguments/main-runtime-acceptance.mjs` 及同命令附加 `child`，均退出码 0。真实用户策略、Pi SDK 与固定扩展实例经过 session_start、before_agent_start 和 tool_call，各 11/11 service 判定及 11/11 gate 判定符合期望；普通调用 allow，删除和 opaque 调用 ask 并在无 UI 验收环境中 block，显式拒绝目标 deny 并 block。所有样本只进入权限判定，实际命令执行数 0、模型调用数 0。
+- 验收探针初次只触发 session_start，advisory 解析器未按生产时序预热，混合命令返回 whole-string 结果；查明 before_agent_start 的初始化契约后修正探针，未修改生产代码或放宽期望。
+- 上述会话已发送 session_shutdown 并 dispose，进程正常退出；一次早期仅 dispose 的探针完成断言后仍存活，已按精确本轮 PID 终止，未停止用户进程。
+- worker 的隔离前台 session 另通过 9 项 advisory 与 9 项纯 tool_call，结果见 `installed-session-advisory.json`；其一次性目录 `session-agent-45rrjC` 清理也被指定工具以 exit 77 拒绝，保留为清理未完成项，不影响安装。
+- 实现源码与已完成双轴评审冻结版本一致。当前实测覆盖新 Pi 进程和实际主/子加载方式；未驱动 Kettu UI，也未启动子代理模型任务，不把这两项记作端到端验收。
