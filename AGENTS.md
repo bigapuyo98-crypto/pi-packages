@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## Agent skills
+
+本地修复任务使用 [本地 ticket](docs/agents/issue-tracker.md)，恢复任务先读对应 ticket 的目标、证据和下一步。
+
 ## Monorepo structure
 
 This is a pnpm workspace monorepo.

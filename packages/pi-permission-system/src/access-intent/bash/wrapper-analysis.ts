@@ -60,7 +60,10 @@ export function classifyWrapperWords(
   if (commandName === undefined) return undefined;
   const args = words.slice(1).map((word) => word.text);
   if (commandName === "eval") return "opaque-payload";
-  if (SHELL_WRAPPER_NAMES.has(commandName) && hasShortFlagC(args)) {
+  if (
+    SHELL_WRAPPER_NAMES.has(commandName) &&
+    shortFlagCIndex(commandName, words.slice(1)) !== -1
+  ) {
     return "opaque-payload";
   }
   if (INDIRECTION_WRAPPER_NAMES.has(commandName)) return "indirection";
@@ -114,7 +117,7 @@ function directPayloadIndex(words: readonly CommandWord[]): number {
   if (commandName === undefined) return -1;
   const isShell = SHELL_WRAPPER_NAMES.has(commandName);
   if (commandName !== "eval" && !isShell) return -1;
-  const flagIndex = shortFlagCIndex(words.slice(1).map((word) => word.text));
+  const flagIndex = shortFlagCIndex(commandName, words.slice(1));
   if (isShell && flagIndex === -1) return -1;
   return flagIndex + 2;
 }
@@ -1217,25 +1220,88 @@ function wrapperName(words: readonly CommandWord[]): string | undefined {
   return words.length === 0 ? undefined : basename(words[0].text);
 }
 
-/**
- * True when an argument list has a short-flag cluster containing `c` before any
- * `--` end-of-options marker (`-c`, `-ec`, `-xc`) — the inline-shell payload
- * flag for `bash`/`sh`/`dash`/`zsh`/`ksh`.
- */
-function hasShortFlagC(args: readonly string[]): boolean {
-  return shortFlagCIndex(args) !== -1;
-}
-
-/** Index within `args` of the `-c` short-flag cluster, or `-1`. */
-function shortFlagCIndex(args: readonly string[]): number {
-  for (const [index, arg] of args.entries()) {
-    if (arg === "--") return -1;
-    if (arg.startsWith("-") && !arg.startsWith("--") && arg.includes("c")) {
-      return index;
+/** Shell 自身选项中 `-c` 簇在 `args` 的位置；脚本参数不参与扫描。 */
+function shortFlagCIndex(shell: string, args: readonly CommandWord[]): number {
+  let uncertainOptions = false;
+  for (let index = 0; index < args.length; index++) {
+    const word = args[index];
+    // 动态展开可能为空或产生多个选项，不能据此断言脚本已经开始。
+    if (word.computed) {
+      uncertainOptions = true;
     }
+    const arg = word.value;
+    if (/^(?:--|-)$/.test(arg)) return -1;
+    if (!/^[-+]/.test(arg)) {
+      if (uncertainOptions) continue;
+      return -1;
+    }
+    const { flags, arity, known } = shellOption(shell, arg);
+    if (arg.startsWith("-") && flags.includes("c")) return index;
+    uncertainOptions ||= !known;
+    index += shellOptionValueWords(arity, args[index + 1]);
   }
   return -1;
 }
+
+function shellOption(
+  shell: string,
+  arg: string,
+): { flags: string; arity: OptionArity; known: boolean } {
+  if (arg === "--rcfile" || arg === "--init-file") {
+    return { flags: "", arity: "value", known: true };
+  }
+  if (arg.startsWith("--")) {
+    return { flags: "", arity: "flag", known: SHELL_LONG_FLAGS.has(arg) };
+  }
+  const { flags, arity } = shellShortOptions(shell, arg);
+  return {
+    flags,
+    arity,
+    known: /^[abcefhiklmnoprstuvxBCDEHOPT]*$/.test(flags),
+  };
+}
+
+function shellOptionValueWords(
+  arity: OptionArity,
+  next: CommandWord | undefined,
+): number {
+  // 动态值可能展开成多个选项，必须留在主扫描中读取。
+  if (next === undefined || next.computed) return 0;
+  if (arity === "value") return 1;
+  return arity === "optional" && !/^[-+]/.test(next.value) ? 1 : 0;
+}
+
+function shellShortOptions(
+  shell: string,
+  arg: string,
+): { flags: string; arity: OptionArity } {
+  const flags = arg.slice(1);
+  const allowsAttachedValue = shell === "zsh" || shell === "ksh";
+  const valueIndex = flags.search(allowsAttachedValue ? /o/ : /[oO]/);
+  if (valueIndex === -1) return { flags, arity: "flag" };
+  if (allowsAttachedValue && valueIndex < flags.length - 1) {
+    return { flags: flags.slice(0, valueIndex), arity: "flag" };
+  }
+  return { flags, arity: shell === "ksh" ? "optional" : "value" };
+}
+
+const SHELL_LONG_FLAGS: ReadonlySet<string> = new Set([
+  "--debug",
+  "--debugger",
+  "--dump-po-strings",
+  "--dump-strings",
+  "--help",
+  "--login",
+  "--noediting",
+  "--noprofile",
+  "--norc",
+  "--posix",
+  "--protected",
+  "--restricted",
+  "--verbose",
+  "--version",
+  "--wordexp",
+]);
 
 /** Index within `args` of a matched per-result exec flag, or `-1`. */
 function execFlagIndex(commandName: string, args: readonly string[]): number {

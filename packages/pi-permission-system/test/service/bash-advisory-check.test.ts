@@ -72,6 +72,135 @@ describe("resolveBashAdvisoryCheck", () => {
       await warmBashParser();
     });
 
+    describe("shell script arguments", () => {
+      const resolver = new PermissionResolver(
+        createInMemoryGlobalManager({
+          permission: { bash: { "*": "allow", "rm *": "ask" } },
+        }),
+        { getRuleset: () => [] },
+      );
+
+      describe("expanded and optional option values", () => {
+        it.each([
+          'OPTIONS="errexit -c"; bash -o $OPTIONS "printf INLINE_PROBE" -c arg',
+          'OPTIONS="nullglob -c"; bash -O $OPTIONS "printf INLINE_PROBE" -c arg',
+          'OPTIONS="ignored -c"; bash --rcfile $OPTIONS "printf INLINE_PROBE" -c arg',
+          'ksh -o -c "printf INLINE_OPTION_PROBE"',
+          'ksh +o -c "printf INLINE_OPTION_PROBE"',
+          'ksh -eo -c "printf INLINE_OPTION_PROBE"',
+        ])("keeps the inline program opaque in %s", (command) => {
+          const result = resolveBashAdvisoryCheck(
+            command,
+            undefined,
+            resolver,
+            normalizer,
+          );
+
+          expect({
+            state: result.state,
+            matchedPattern: result.matchedPattern,
+            floor: result.floor,
+          }).toEqual({
+            state: "ask",
+            matchedPattern: "<opaque-bash-wrapper>",
+            floor: "<opaque-bash-wrapper>",
+          });
+        });
+      });
+
+      it.each([
+        "bash scripts/test-postgres.sh go test -count=1 ./...",
+        "bash script.sh -c arg",
+        "bash -e script.sh -ec arg",
+        "bash -o errexit script.sh -c arg",
+        "bash -O nullglob script.sh -c arg",
+        "bash --rcfile -c script.sh arg",
+        "bash --rcfile /dev/null script.sh -c arg",
+        "bash --init-file -c script.sh arg",
+        "bash -- script.sh -c arg",
+        "bash - script.sh -c arg",
+      ])("keeps %s on its own bash rule", (command) => {
+        const result = resolveBashAdvisoryCheck(
+          command,
+          undefined,
+          resolver,
+          normalizer,
+        );
+
+        expect({
+          state: result.state,
+          matchedPattern: result.matchedPattern,
+          floor: result.floor,
+        }).toEqual({ state: "allow", matchedPattern: "*", floor: undefined });
+      });
+
+      it.each([
+        ["rm example", "rm *"],
+        ["bash script.sh -c arg && rm example", "rm *"],
+        ["env rm example", "<indirection-bash-wrapper>"],
+        ["bash -c 'rm example'", "<opaque-bash-wrapper>"],
+        ["bash -ec 'rm example'", "<opaque-bash-wrapper>"],
+        ["bash -o errexit -c 'rm example'", "<opaque-bash-wrapper>"],
+        ["bash -O nullglob -ec 'rm example'", "<opaque-bash-wrapper>"],
+        ["bash --rcfile -c -ec 'rm example'", "<opaque-bash-wrapper>"],
+        ["bash $OPTIONS script.sh -c arg", "<opaque-bash-wrapper>"],
+        ["bash -$OPTIONS'c' script.sh", "<opaque-bash-wrapper>"],
+        ["zsh --emulate sh -c 'rm example'", "<opaque-bash-wrapper>"],
+        [
+          'ksh -o errexit -c "printf INLINE_OPTION_PROBE"',
+          "<opaque-bash-wrapper>",
+        ],
+        [
+          'ksh +o errexit -c "printf INLINE_OPTION_PROBE"',
+          "<opaque-bash-wrapper>",
+        ],
+        [
+          'ksh -eo errexit -c "printf INLINE_OPTION_PROBE"',
+          "<opaque-bash-wrapper>",
+        ],
+        [
+          'ksh -conoclobber "printf INLINE_OPTION_PROBE"',
+          "<opaque-bash-wrapper>",
+        ],
+      ])("preserves the asking decision for %s", (command, matchedPattern) => {
+        const result = resolveBashAdvisoryCheck(
+          command,
+          undefined,
+          resolver,
+          normalizer,
+        );
+
+        expect({
+          state: result.state,
+          matchedPattern: result.matchedPattern,
+        }).toEqual({ state: "ask", matchedPattern });
+      });
+
+      it.each([
+        "bash blocked.sh -c arg",
+        "bash -c 'blocked command'",
+        "bash script.sh -c arg && rm blocked",
+      ])("preserves the explicit deny for %s", (command) => {
+        const deniedResolver = new PermissionResolver(
+          createInMemoryGlobalManager({
+            permission: { bash: { "*": "allow", "*blocked*": "deny" } },
+          }),
+          { getRuleset: () => [] },
+        );
+        const result = resolveBashAdvisoryCheck(
+          command,
+          undefined,
+          deniedResolver,
+          normalizer,
+        );
+
+        expect({
+          state: result.state,
+          matchedPattern: result.matchedPattern,
+        }).toEqual({ state: "deny", matchedPattern: "*blocked*" });
+      });
+    });
+
     it("decomposes a chained command and returns the most-restrictive unit", () => {
       const resolver = makeBashResolver({
         "cd /repo": makeCheckResult({ state: "allow", toolName: "bash" }),

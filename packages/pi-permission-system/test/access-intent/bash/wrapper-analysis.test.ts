@@ -66,6 +66,37 @@ describe("classifyWrapperWords", () => {
     it("does not flag a -c cluster after the end-of-options marker", () => {
       expect(classifyWrapperWords(words("bash -- -c"))).toBeUndefined();
     });
+
+    it.each([
+      "bash script.sh -count=1",
+      "bash script.sh -c arg",
+      "sh -e script.sh -c arg",
+      "dash -o errexit script.sh -c arg",
+      "zsh -onoclobber script.sh -c arg",
+      "ksh -onoclobber script.sh -c arg",
+      "bash --rcfile -c script.sh",
+      "bash --init-file -c script.sh",
+      "bash - script.sh -c arg",
+    ])("leaves script arguments and option values out of %s", (unit) => {
+      expect(classifyWrapperWords(words(unit))).toBeUndefined();
+    });
+
+    it.each([
+      "bash -o errexit -c arg",
+      "bash -O nullglob -ec arg",
+      "bash -eo errexit -c arg",
+      "bash +o errexit -c arg",
+      "bash --rcfile -c -ec arg",
+      "bash '-c' arg",
+      "bash $OPTIONS -c arg",
+      "bash $OPTIONS script.sh -c arg",
+      "bash -$OPTIONS'c' script.sh",
+      "zsh --emulate sh -c arg",
+      "zsh -onoclobber -c arg",
+      "ksh -onoclobber -c arg",
+    ])("keeps a genuine inline program opaque in %s", (unit) => {
+      expect(classifyWrapperWords(words(unit))).toBe("opaque-payload");
+    });
   });
 
   describe("indirection wrappers", () => {
@@ -126,6 +157,10 @@ describe("inlineShellPayloadIndex", () => {
       ['bash -xc "make build"', 2],
       ['/bin/bash -c "ls"', 2],
       ['bash -i -c "ls"', 3],
+      ["bash -o errexit -c 'ls'", 4],
+      ["bash -O nullglob -ec 'ls'", 4],
+      ["bash --rcfile -c -ec 'ls'", 4],
+      ["bash --init-file -c -c 'ls'", 4],
     ])("names the argument after the -c cluster in %s", (unit, expected) => {
       expect(payloadIndex(unit)).toBe(expected);
     });
@@ -165,6 +200,8 @@ describe("inlineShellPayloadIndex", () => {
   describe("a unit carrying no inline program", () => {
     it.each([
       ["bash script.sh", "a shell running a script file"],
+      ["bash script.sh -c arg", "the -c belongs to the script"],
+      ["bash --rcfile -c script.sh", "the -c is an option value"],
       ["bash --help", "a long option is not a -c cluster"],
       ["bash -- -c", "the -c follows the end-of-options marker"],
       ["python3 -c 'print(1)'", "an interpreter is not a shell"],
